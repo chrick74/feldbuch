@@ -59,6 +59,10 @@ h2{font-size:22px;margin:4px 0 12px}
 .chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
 .rec{border:1.5px solid var(--line);border-radius:14px;padding:10px 12px;width:100%;background:var(--card)}
 .rec b{font-size:19px}.rec i{color:var(--mut);font-size:15px;margin-left:6px}.miss{color:var(--bad)}
+.guess{font-size:13px;font-weight:600;color:#7a3b00;background:#fff3e0;border:1px solid #ffb74d;border-radius:99px;padding:1px 8px;margin-left:6px;vertical-align:middle}
+.sug{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}.sug:empty{display:none}.sug span{font-size:14px;color:var(--mut);width:100%}
+.sug .learn{min-height:40px;font-size:15px;border-radius:99px;background:var(--bg);border-color:var(--pri)}
+.lrow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}.lrow button{min-height:36px;font-size:14px}
 .chip{display:inline-block;font-size:14px;border-radius:99px;padding:3px 10px;margin:4px 4px 0 0;background:var(--bg);border:1px solid var(--line)}
 .big{flex:1 1 220px;min-height:64px;font-size:21px;background:var(--hi);border-color:var(--hi);color:#111}
 .opts{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
@@ -92,9 +96,19 @@ h2{font-size:22px;margin:4px 0 12px}
 .item .n{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
 .item .dt{grid-column:2/4;font-size:14px;color:var(--mut)}
 .empty{color:var(--mut);padding:24px 4px}
+.irow{display:flex;gap:6px;align-items:stretch;margin-bottom:8px}.irow .item{margin:0;flex:1}
+.del{flex:none;width:52px;min-height:auto;padding:0;display:grid;place-items:center;color:var(--mut)}
+.del svg{width:20px;height:20px}.del.arm{background:var(--bad);border-color:var(--bad);color:#fff;width:92px;font-size:14px}
+.lhead{display:flex;gap:10px;align-items:center;margin-bottom:12px}.lhead h2{margin:0;margin-right:auto}
+.clr{min-height:44px;font-size:15px;color:var(--bad);border-color:var(--bad);background:transparent}
+.confirm{border:1.5px solid var(--bad);border-radius:14px;padding:14px;margin-bottom:14px;background:var(--card)}.confirm[hidden]{display:none}
+.confirm p{margin:0 0 10px}.confirm .row button:first-child{background:var(--bad);border-color:var(--bad);color:#fff}
+#undo{position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:6;display:flex;gap:10px;align-items:center;background:var(--ink);color:var(--bg);border-radius:14px;padding:8px 8px 8px 16px;max-width:560px;margin:0 auto}
+#undo[hidden]{display:none}#undo span{flex:1;font-weight:600}#undo button{background:var(--hi);border-color:var(--hi);color:#111}
 #q{width:100%;min-height:48px;border:1.5px solid var(--line);border-radius:12px;padding:0 14px;background:var(--bg);font-size:16px}
 </style>
-<h2>Beobachtungen</h2>
+<div class="lhead"><h2>Beobachtungen</h2><button type="button" class="clr" id="clrall">Liste leeren</button></div>
+<div class="confirm" id="clrbox" hidden><p id="clrtxt"></p><div class="row"><button type="button" id="clryes" style="flex:1">Ja, alle löschen</button><button type="button" id="clrno" style="flex:1">Abbrechen</button></div></div>
 <input id="q" type="search" placeholder="Suchen (Art, Gruppe, Verhalten, Datum …)" aria-label="Suchen">
 <div id="list"></div>
 </section>
@@ -135,6 +149,7 @@ h2{font-size:22px;margin:4px 0 12px}
   <button id="s-spdef" style="flex:1 1 160px">Standardliste</button>
 </div>
 <input type="file" id="s-file" accept=".txt,.csv,text/plain,text/csv" hidden>
+<div class="f" style="margin-top:18px"><label>Gelernte Schreibweisen</label><div id="s-learned" class="hint" style="margin:0"></div></div>
 <p class="hint" id="s-store"></p>
 <div class="f" style="margin-top:22px"><label for="s-del">Alle Daten löschen: „LÖSCHEN“ eintippen</label><input id="s-del" autocomplete="off"></div>
 <button class="danger" id="s-delbtn" style="width:100%">Alle Beobachtungen und Route löschen</button>
@@ -158,11 +173,13 @@ dialog form{padding:18px;overflow:auto;max-height:90vh}
   <button data-v="set">Optionen</button>
 </nav>
 <div id="toast" role="status"></div>
+<div id="undo" role="status" hidden><span id="undotxt"></span><button type="button" id="undobtn">Rückgängig</button></div>
 
 <dialog id="dlg"><form id="ef">
   <h2 style="margin-top:0">Beobachtung bearbeiten</h2>
   <div class="f"><label for="e-art">Art (deutsch)</label><input id="e-art" list="splist"></div>
   <div class="f"><label for="e-wiss">Art (wissenschaftlich)</label><input id="e-wiss" list="splist" style="font-style:italic"></div>
+  <div class="sug" id="e-sug"></div>
   <div class="g2">
     <div class="f"><label for="e-grp">Gruppe</label><select id="e-grp"></select></div>
     <div class="f"><label for="e-kl">Häufigkeitsklasse</label><input id="e-kl" list="kllist"></div>
@@ -212,9 +229,10 @@ function warn(m) { $('#warn').textContent = m; }
 
 let obs = LS.get('fb_obs', []);
 let track = LS.get('fb_track', []);
-const S = Object.assign({ observer: '', project: '', dec: ',', species: FB.DEFAULT_SPECIES, trackOn: false, lastExport: 0, mode: 'Auto' }, LS.get('fb_set', {}));
+const S = Object.assign({ observer: '', project: '', dec: ',', species: FB.DEFAULT_SPECIES, trackOn: false, lastExport: 0, mode: 'Auto', learned: [] }, LS.get('fb_set', {}));
 if (!S.species.includes('|')) S.species = FB.DEFAULT_SPECIES; // alte Liste ohne wiss. Namen ersetzen
-let idx = FB.buildSpecies(S.species);
+const rebuild = () => { idx = FB.buildSpecies(S.species, S.learned); };
+let idx; rebuild();
 const saveObs = () => LS.set('fb_obs', obs);
 const saveSet = () => LS.set('fb_set', S);
 if (!storeOk) warn('Dieser Browser erlaubt keine lokale Speicherung. Beobachtungen gehen beim Schließen verloren.');
@@ -279,8 +297,11 @@ function recHtml(r) {
   const n = r.klasse || (r.anzahl !== '' ? (r.zaehlung ? r.zaehlung + ' ' : '') + r.anzahl + ' Ind.' : '');
   const c = [r.gruppe, r.rl && r.rl !== '*' ? 'RL ' + r.rl : '', n, r.klasse && r.anzahl !== '' ? r.anzahl + ' Ind.' : '', r.geschlecht, r.alter, r.verhalten, r.bzc ? 'BZC ' + r.bzc : '', r.pflanze ? 'an ' + r.pflanze : '',
     r.off ? r.off.dist + ' m ' + r.off.dir : '', r.bemerkung ? 'Bem.: ' + r.bemerkung : ''].filter(Boolean).map(x => '<span class="chip">' + esc(x) + '</span>').join('');
-  const head = r.art || r.wiss ? '<b>' + esc(r.art || r.wiss) + '</b>' + (r.art && r.wiss ? '<i>' + esc(r.wiss) + '</i>' : '') : '<b class="miss">Art nicht erkannt</b>';
-  return '<div class="rec">' + head + '<div>' + c + '</div></div>';
+  const head = r.art || r.wiss ? '<b>' + esc(r.art || r.wiss) + '</b>' + (r.art && r.wiss ? '<i>' + esc(r.wiss) + '</i>' : '') + (r.unsicher ? ' <span class="guess">vermutet</span>' : '') : '<b class="miss">Art nicht erkannt</b>';
+  const sug = (r.unsicher || !(r.art || r.wiss)) && r.vorschlaege.length
+    ? '<div class="sug"><span>' + (r.unsicher ? 'Richtig? Antippen zum Bestätigen:' : 'Meinten Sie:') + '</span>' + r.vorschlaege.map(v =>
+      '<button type="button" class="learn" data-phrase="' + esc(v.phrase) + '" data-name="' + esc(v.sci || v.de) + '">' + esc(v.de || v.sci) + '</button>').join('') + '</div>' : '';
+  return '<div class="rec">' + head + '<div>' + c + '</div>' + sug + '</div>';
 }
 function preview() {
   const v = T.value.trim();
@@ -289,6 +310,13 @@ function preview() {
   $('#prev').innerHTML = v ? parse(v).map(recHtml).join('') : '';
 }
 let pt = null;
+function learn(phrase, name) {
+  if (!phrase || !name) return;
+  S.learned = (S.learned || []).filter(l => FB.norm(l.phrase) !== FB.norm(phrase));
+  S.learned.push({ phrase, name }); saveSet(); rebuild(); fillLearned();
+  toast('Gelernt: „' + phrase + '“ = ' + name);
+}
+$('#prev').addEventListener('click', e => { const b = e.target.closest('.learn'); if (!b) return; learn(b.dataset.phrase, b.dataset.name); preview(); });
 T.addEventListener('input', () => { if (T.value.trim() && !pend) preview(); clearTimeout(pt); pt = setTimeout(preview, 250); });
 $('#clr').onclick = () => { T.value = ''; preview(); T.focus(); };
 $('#save').onclick = async () => {
@@ -301,7 +329,7 @@ $('#save').onclick = async () => {
     const o = Object.assign({ id: uid(), datum: dstr(when), zeit: tstr(when), ts: when.getTime(), diktat: raw,
       blat: f ? r6(f.lat) : '', blon: f ? r6(f.lon) : '', acc: f ? f.acc : '', hoehe: f ? f.alt : '',
       dist: r.off ? r.off.dist : '', dir: r.off ? r.off.dir : '' }, r);
-    delete o.off; return place(o);
+    o.unsicher = r.unsicher ? 'ja' : ''; delete o.off; delete o.vorschlaege; return place(o);
   });
   obs.push(...recs); saveObs();
   T.value = ''; pend = null; preview(); render();
@@ -310,12 +338,13 @@ $('#save').onclick = async () => {
 
 /* ---------- Liste ---------- */
 function itemHtml(o) {
-  const d = [o.gruppe, o.rl && o.rl !== '*' ? 'RL ' + o.rl : '', o.geschlecht, o.alter, o.verhalten, o.bzc && 'BZC ' + o.bzc, o.pflanze && 'an ' + o.pflanze, o.dist && o.dir ? o.dist + ' m ' + o.dir : '', o.bemerkung,
+  const d = [o.unsicher ? 'Art vermutet' : '', o.gruppe, o.rl && o.rl !== '*' ? 'RL ' + o.rl : '', o.geschlecht, o.alter, o.verhalten, o.bzc && 'BZC ' + o.bzc, o.pflanze && 'an ' + o.pflanze, o.dist && o.dir ? o.dist + ' m ' + o.dir : '', o.bemerkung,
     o.blat === '' ? 'ohne Position' : '± ' + o.acc + ' m'].filter(Boolean).join(' · ');
   const n = o.klasse || (o.zaehlung ? o.zaehlung + ' ' : '') + o.anzahl;
   const nm = artName(o) ? esc(artName(o)) + (o.art && o.wiss ? ' <i>' + esc(o.wiss) + '</i>' : '') : '<span class="miss">Art?</span>';
-  return '<button class="item" data-id="' + esc(o.id) + '"><span class="tm">' + esc(String(o.zeit).slice(0, 5)) + '</span><span class="sp">' + nm +
-    '</span><span class="n">' + esc(n) + '</span><span class="dt">' + esc(d) + '</span></button>';
+  return '<div class="irow"><button class="item" data-id="' + esc(o.id) + '"><span class="tm">' + esc(String(o.zeit).slice(0, 5)) + '</span><span class="sp">' + nm +
+    '</span><span class="n">' + esc(n) + '</span><span class="dt">' + esc(d) + '</span></button>' +
+    '<button type="button" class="del" data-del="' + esc(o.id) + '" aria-label="Eintrag löschen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></button></div>';
 }
 function render() {
   const q = FB.norm($('#q').value || '');
@@ -330,7 +359,40 @@ function render() {
   renderExp();
 }
 $('#q').addEventListener('input', render);
-document.addEventListener('click', e => { const b = e.target.closest('.item'); if (b) openEdit(b.dataset.id); });
+document.addEventListener('click', e => {
+  const del = e.target.closest('.del');
+  if (del) {
+    if (!del.classList.contains('arm')) {
+      document.querySelectorAll('.del.arm').forEach(x => { x.classList.remove('arm'); x.innerHTML = del.innerHTML; });
+      del.dataset.icon = del.innerHTML; del.classList.add('arm'); del.textContent = 'Löschen?';
+      clearTimeout(del._t); del._t = setTimeout(() => { if (del.isConnected) { del.classList.remove('arm'); del.innerHTML = del.dataset.icon; } }, 4000);
+      return;
+    }
+    const i = obs.findIndex(o => o.id === del.dataset.del); if (i < 0) return;
+    const [gone] = obs.splice(i, 1); saveObs(); render();
+    offerUndo('Eintrag gelöscht: ' + (artName(gone) || '?'), () => { obs.splice(i, 0, gone); });
+    return;
+  }
+  const b = e.target.closest('.item'); if (b) openEdit(b.dataset.id);
+});
+let undoFn = null, undoT = null;
+function offerUndo(msg, fn) {
+  $('#toast').classList.remove('on');
+  undoFn = fn; $('#undotxt').textContent = msg; $('#undo').hidden = false;
+  clearTimeout(undoT); undoT = setTimeout(() => { $('#undo').hidden = true; undoFn = null; }, 8000);
+}
+$('#undobtn').onclick = () => { if (undoFn) { undoFn(); saveObs(); render(); toast('Wiederhergestellt'); } undoFn = null; $('#undo').hidden = true; };
+$('#clrall').onclick = () => {
+  if (!obs.length) { toast('Die Liste ist schon leer'); return; }
+  const nNew = obs.filter(o => o.ts > S.lastExport).length;
+  $('#clrtxt').textContent = 'Alle ' + obs.length + ' Beobachtungen löschen?' + (nNew ? ' Achtung: ' + nNew + ' davon wurden noch nicht exportiert.' : ' Alle wurden bereits exportiert.');
+  $('#clrbox').hidden = false;
+};
+$('#clrno').onclick = () => { $('#clrbox').hidden = true; };
+$('#clryes').onclick = () => {
+  const keep = obs.slice(); obs = []; saveObs(); $('#clrbox').hidden = true; render();
+  offerUndo(keep.length + ' Beobachtungen gelöscht', () => { obs = keep; });
+};
 
 /* ---------- Bearbeiten ---------- */
 const dlg = $('#dlg'); let cur = null;
@@ -362,10 +424,21 @@ $('#e-lat').addEventListener('input', () => latDirty = true); $('#e-lon').addEve
 function openEdit(id) {
   cur = obs.find(o => o.id === id); if (!cur) return;
   for (const k in F) $('#' + F[k]).value = cur[k] ?? '';
-  klList(); latDirty = false;
+  klList(); latDirty = false; editSug();
   $('#e-del').textContent = 'Löschen'; delete $('#e-del').dataset.arm;
   dlg.showModal();
 }
+function editSug() {
+  const r = FB.parse($('#e-dik').value || '', idx, S.mode)[0];
+  const v = r ? r.vorschlaege : [];
+  $('#e-sug').innerHTML = v.length ? '<span>Vorschläge aus dem Diktat:</span>' + v.map(x => '<button type="button" class="learn" data-phrase="' + esc(x.phrase) + '" data-name="' + esc(x.sci || x.de) + '">' + esc(x.de || x.sci) + '</button>').join('') : '';
+}
+$('#e-sug').addEventListener('click', e => {
+  const b = e.target.closest('.learn'); if (!b) return;
+  $('#e-wiss').value = b.dataset.name; syncName('e-wiss'); if (!$('#e-art').value) $('#e-art').value = '';
+  cur && (cur.unsicher = '');
+  learn(b.dataset.phrase, b.dataset.name);
+});
 $('#e-x').onclick = () => dlg.close();
 $('#e-re').onclick = () => {
   const r = FB.parse($('#e-dik').value, idx, S.mode)[0]; if (!r) return;
@@ -376,7 +449,8 @@ $('#e-re').onclick = () => {
 $('#e-del').onclick = e => {
   const b = e.currentTarget;
   if (!b.dataset.arm) { b.dataset.arm = 1; b.textContent = 'Wirklich löschen?'; return; }
-  obs = obs.filter(o => o !== cur); saveObs(); dlg.close(); render(); toast('Gelöscht');
+  const i = obs.indexOf(cur), gone = cur; obs.splice(i, 1); saveObs(); dlg.close(); render();
+  offerUndo('Eintrag gelöscht: ' + (artName(gone) || '?'), () => { obs.splice(i, 0, gone); });
 };
 $('#ef').addEventListener('submit', e => {
   e.preventDefault(); if (!cur) return;
@@ -386,13 +460,14 @@ $('#ef').addEventListener('submit', e => {
     cur[k] = v;
   }
   { const h = lookup(cur.wiss || '') || lookup(cur.art || ''); cur.rl = h ? h.rl : ''; }
+  if (cur.art || cur.wiss) { const p = FB.parse(cur.diktat || '', idx, S.mode)[0]; if (p && (p.art === cur.art && p.wiss === cur.wiss) && !p.unsicher) cur.unsicher = ''; }
   if (!latDirty) place(cur);
   const d = new Date(cur.datum + 'T' + (cur.zeit || '00:00:00')); if (!isNaN(d)) cur.ts = d.getTime();
   saveObs(); dlg.close(); render(); toast('Geändert');
 });
 
 /* ---------- Export ---------- */
-const COLS = [['Nr', 'nr'], ['Datum', 'datum'], ['Uhrzeit', 'zeit'], ['Gruppe', 'gruppe'], ['Art_deutsch', 'art'], ['Art_wiss', 'wiss'], ['RL_D', 'rl'], ['Anzahl', 'anzahl'], ['Zählung', 'zaehlung'],
+const COLS = [['Nr', 'nr'], ['Datum', 'datum'], ['Uhrzeit', 'zeit'], ['Gruppe', 'gruppe'], ['Art_deutsch', 'art'], ['Art_wiss', 'wiss'], ['Art_unsicher', 'unsicher'], ['RL_D', 'rl'], ['Anzahl', 'anzahl'], ['Zählung', 'zaehlung'],
   ['Häufigkeitsklasse', 'klasse'], ['Geschlecht', 'geschlecht'], ['Alter_Stadium', 'alter'], ['Verhalten', 'verhalten'], ['Brutzeitcode', 'bzc'], ['Pflanze_Substrat', 'pflanze'],
   ['Bemerkung', 'bemerkung'], ['Breite', 'lat'], ['Länge', 'lon'], ['Entfernung_m', 'dist'], ['Richtung', 'dir'], ['Beob_Breite', 'blat'], ['Beob_Länge', 'blon'],
   ['GPS_Genauigkeit_m', 'acc'], ['Höhe_m', 'hoehe'], ['Projekt', 'projekt'], ['Beobachter', 'beobachter'], ['Diktat', 'diktat']];
@@ -465,11 +540,17 @@ function fillSet() {
   S.species.split('\n').forEach(l => { if (l.trim()[0] === '#') return; l.split('=')[0].split('|').slice(0, 2).forEach(n => { n = n.trim(); if (n) names.add(n); }); });
   $('#splist').innerHTML = [...names].map(n => '<option value="' + esc(n) + '">').join('');
 }
+function fillLearned() {
+  const L = S.learned || [];
+  $('#s-learned').innerHTML = L.length ? L.map((l, i) => '<div class="lrow"><span>„' + esc(l.phrase) + '“ → ' + esc(l.name) + '</span><button type="button" data-i="' + i + '">Entfernen</button></div>').join('')
+    : 'Noch keine. Wenn die Art nicht oder unsicher erkannt wird, tippe in der Vorschau auf den richtigen Vorschlag – die App merkt sich die Schreibweise.';
+}
+$('#s-learned').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.learned.splice(+b.dataset.i, 1); saveSet(); rebuild(); fillLearned(); preview(); });
 $('#s-obs').onchange = e => { S.observer = e.target.value.trim(); saveSet(); };
 $('#s-prj').onchange = e => { S.project = e.target.value.trim(); saveSet(); };
 $('#s-dec').onchange = e => { S.dec = e.target.value; saveSet(); };
 $('#s-spsave').onclick = () => {
-  S.species = $('#s-sp').value; idx = FB.buildSpecies(S.species); saveSet(); fillSet(); preview();
+  S.species = $('#s-sp').value; rebuild(); saveSet(); fillSet(); preview();
   toast('Artenliste übernommen (' + S.species.split('\n').filter(l => l.trim() && l.trim()[0] !== '#').length + ' Arten)');
 };
 $('#s-spdef').onclick = () => { $('#s-sp').value = FB.DEFAULT_SPECIES; toast('Zum Übernehmen „Artenliste übernehmen“ tippen'); };
@@ -509,7 +590,7 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   window.scrollTo(0, 0);
 });
 
-renderModes(); fillSet(); setTrk(); render();
+renderModes(); fillSet(); fillLearned(); setTrk(); render();
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 </script>

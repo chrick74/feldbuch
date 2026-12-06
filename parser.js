@@ -2012,8 +2012,81 @@ Gemeine Wespe | Vespula vulgaris`;
     }).join('\\s?');
   }
 
-  function buildSpecies(text) {
-    const out = [], genera = {};
+
+  // ---------- unscharfe Erkennung ----------
+  function koeln(w) {
+    w = String(w).toLowerCase().replace(/ä/g, 'a').replace(/ö/g, 'o').replace(/ü/g, 'u').replace(/ß/g, 's').replace(/[^a-z]/g, '');
+    let out = '';
+    for (let i = 0; i < w.length; i++) {
+      const c = w[i], p = w[i - 1] || '', n = w[i + 1] || '';
+      let k = '';
+      if ('aeijouy'.includes(c)) k = '0';
+      else if (c === 'b') k = '1';
+      else if (c === 'p') k = n === 'h' ? '3' : '1';
+      else if (c === 'd' || c === 't') k = 'csz'.includes(n) ? '8' : '2';
+      else if ('fvw'.includes(c)) k = '3';
+      else if ('gkq'.includes(c)) k = '4';
+      else if (c === 'c') k = i === 0 ? ('ahkloqrux'.includes(n) ? '4' : '8') : (('sz'.includes(p) || !'ahkoqux'.includes(n)) ? '8' : '4');
+      else if (c === 'x') k = 'ckq'.includes(p) ? '8' : '48';
+      else if (c === 'l') k = '5';
+      else if (c === 'm' || c === 'n') k = '6';
+      else if (c === 'r') k = '7';
+      else if (c === 's' || c === 'z') k = '8';
+      out += k;
+    }
+    let r = '';
+    for (let i = 0; i < out.length; i++) if (out[i] !== out[i - 1]) r += out[i];
+    return r[0] + r.slice(1).replace(/0/g, '');
+  }
+  function lev(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i]; let best = i;
+      for (let j = 1; j <= b.length; j++) {
+        cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+        if (cur[j] < best) best = cur[j];
+      }
+      if (best > max) return max + 1;
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  const STOP = /^(\d+|ein|eine|einen|einem|einer|eins|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|zwanzig|dreissig|vierzig|fünfzig|hundert|und|oder|an|auf|am|im|in|der|die|das|den|dem|des|mit|bei|nach|von|vom|zum|zur|richtung|meter|metern|m|ca|circa|etwa|ungefähr|mind|mindestens|über|unter|bis|je|noch|weitere|weiterer|paar|paare|männchen|weibchen|mann|männlich|weiblich|hahn|henne|erpel|juvenil|juv|adult|imago|raupe|raupen|larve|larven|puppe|exuvie|ei|eier|einzeln|einzelne|wenige|viele|massenhaft|mässig|stellenweise|flächig|häufig|sehr|nord|nördlich|süd|südlich|ost|östlich|west|westlich|nordost|nordöstlich|nordwest|nordwestlich|südost|südöstlich|südwest|südwestlich|bemerkung|notiz|stück|exemplar|exemplare|tier|tiere|ind|individuen)$/;
+  function isBehaviorWord(w) {
+    return BEH_BIRD.some(b => b[0].test(w)) || BEH_INS.some(b => b[0].test(w)) || STAGE_INS.some(b => b[0].test(w));
+  }
+  function suggest(text, idx, mode, n) {
+    const fz = idx && idx.fuzzy; if (!fz) return [];
+    const toks = norm(text).replace(/[,.;]/g, ' ').split(' ').filter(w => w && w.length > 1 && !STOP.test(w) && !isBehaviorWord(w));
+    const grams = [];
+    for (let i = 0; i < toks.length; i++)
+      for (let k = 1; k <= 3 && i + k <= toks.length; k++) {
+        const phrase = toks.slice(i, i + k).join(' ');
+        const key = phrase.replace(/\s/g, '');
+        if (key.length >= 4) grams.push({ phrase, key, code: koeln(key) });
+      }
+    const best = new Map();
+    for (const g of grams) {
+      const max = Math.max(1, Math.floor(g.key.length * 0.34));
+      for (const f of fz) {
+        if (Math.abs(f.key.length - g.key.length) > max) continue;
+        const d = lev(g.key, f.key, max);
+        const phon = f.code === g.code;
+        if (d > max && !phon) continue;
+        let score = 1 - Math.min(d, max + 1) / Math.max(g.key.length, f.key.length);
+        if (phon) score += 0.2;
+        if (mode && mode !== 'Auto' && f.sp.group === mode) score += 0.1;
+        const id = f.sp.sci || f.sp.de;
+        const old = best.get(id);
+        if (!old || score > old.score) best.set(id, { sp: f.sp, phrase: g.phrase, score });
+      }
+    }
+    return [...best.values()].sort((a, b) => b.score - a.score).slice(0, n || 3);
+  }
+
+  function buildSpecies(text, learned) {
+    const out = [], genera = {}, fuzzy = [], byName = {};
     let group = '';
     for (let line of String(text || '').split('\n')) {
       line = line.trim();
@@ -2024,8 +2097,11 @@ Gemeine Wespe | Vespula vulgaris`;
       if (!de && !sci) continue;
       const sp = { de: de || '', sci: sci || '', rl: rl || '', group };
       const aliases = [de, sci, ...(a ? a.split(',') : [])].filter(x => x && x.trim()).map(x => norm(x).replace(/[,.;]/g, '').trim()).filter(Boolean);
+      if (sp.sci) byName[norm(sp.sci)] = sp;
+      if (sp.de) byName[norm(sp.de)] = sp;
       for (const al of [...new Set(aliases)]) {
         const len = al.replace(/\s/g, '').length;
+        fuzzy.push({ sp, key: al.replace(/\s/g, ''), code: koeln(al) });
         out.push(Object.assign({ len, key: al.split(' ').pop(), re: new RegExp('(^|[\\s,.;])(' + aliasPattern(al) + '(?:e|en|n|s|er|ern|es)?)(?=$|[\\s,.;])', 'g') }, sp));
       }
       // Gattung allein (nur Insekten): "Andrena" → Andrena spec.
@@ -2036,6 +2112,15 @@ Gemeine Wespe | Vespula vulgaris`;
           re: new RegExp('(^|[\\s,.;])(' + lettersPat(gm[1].toLowerCase()) + ')(?=$|[\\s,.;])', 'g') });
       }
     }
+    // vom Nutzer gelernte Schreibweisen: { phrase, name }
+    for (const l of learned || []) {
+      const sp = byName[norm(l.name)]; const al = norm(l.phrase).replace(/[,.;]/g, '').trim();
+      if (!sp || !al) continue;
+      out.push(Object.assign({ len: al.replace(/\s/g, '').length + 100, key: al.split(' ').pop(),
+        re: new RegExp('(^|[\\s,.;])(' + aliasPattern(al) + ')(?=$|[\\s,.;])', 'g') }, sp));
+    }
+    out.fuzzy = fuzzy;
+    out.byName = byName;
     return out;
   }
 
@@ -2208,7 +2293,7 @@ Gemeine Wespe | Vespula vulgaris`;
       if (hits.length) {
         let rest = p;
         for (const h of hits.slice().reverse()) rest = rest.slice(0, h.start) + ' ' + rest.slice(h.end);
-        groups.push({ sp: hits[0].sp, segs: [...lead, rest] }); lead = [];
+        groups.push({ sp: hits[0].sp, segs: [...lead, rest], orig: p }); lead = [];
       } else if (groups.length) groups[groups.length - 1].segs.push(p);
       else lead.push(p);
     }
@@ -2220,13 +2305,30 @@ Gemeine Wespe | Vespula vulgaris`;
       if (last && last.sp === g.sp && g.sp && !/(^| )(weitere|weiterer|weiteres|noch)( |$)/.test(g.segs.join(' '))) last.segs.push(...g.segs);
       else merged.push(g);
     }
+    for (const g of merged) {
+      const genus = g.sp && / spec\.$/.test(g.sp.sci) ? g.sp.sci.split(' ')[0] : '';
+      if (g.sp && !genus) continue;
+      let sug = suggest(genus ? (g.orig || '') : g.segs.join(' '), idx, mode, genus ? 6 : 3);
+      if (genus) {
+        sug = sug.filter(x => (x.sp.sci || '').startsWith(genus + ' ')).slice(0, 3);
+        g.vorschlaege = sug.map(x => ({ de: x.sp.de, sci: x.sp.sci, phrase: x.phrase, score: +x.score.toFixed(2) }));
+        if (sug[0] && sug[0].score >= 0.72 && (!sug[1] || sug[0].score - sug[1].score >= 0.06)) { g.sp = sug[0].sp; g.unsicher = true; }
+        continue;
+      }
+      g.vorschlaege = sug.map(x => ({ de: x.sp.de, sci: x.sp.sci, phrase: x.phrase, score: +x.score.toFixed(2) }));
+      if (sug[0] && sug[0].score >= 0.8 && (!sug[1] || sug[0].score - sug[1].score >= 0.08)) {
+        g.sp = sug[0].sp; g.unsicher = true;
+        const re = new RegExp('(^| )' + sug[0].phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '( |$)');
+        g.segs = g.segs.map(x => x.replace(re, ' '));
+      }
+    }
     return merged.map(g => {
       const group = g.sp ? g.sp.group : (mode && mode !== 'Auto' ? mode : '');
       return Object.assign({ art: g.sp ? g.sp.de : '', wiss: g.sp ? g.sp.sci : '', rl: g.sp ? g.sp.rl : '', gruppe: group },
-        parseDetails(g.segs.join(' , '), g.sp, group, raw), { bemerkung });
+        parseDetails(g.segs.join(' , '), g.sp, group, raw), { bemerkung, unsicher: !!g.unsicher, vorschlaege: g.vorschlaege || [] });
     });
   }
 
-  const api = { DEFAULT_SPECIES, GROUPS, CLASSES, buildSpecies, parse, CODES, norm, offsetPos };
+  const api = { DEFAULT_SPECIES, GROUPS, CLASSES, buildSpecies, parse, suggest, CODES, norm, offsetPos, koeln };
   if (typeof module !== 'undefined') module.exports = api; else root.FB = api;
 })(this);

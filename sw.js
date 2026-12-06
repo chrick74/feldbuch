@@ -1,5 +1,5 @@
 // Feldbuch – Offline-Cache. Bei Änderungen an der App die Versionsnummer erhöhen.
-const C = 'feldbuch-v8';
+const C = 'feldbuch-v10';
 const FILES = ['./', './index.html', './parser.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(C).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
