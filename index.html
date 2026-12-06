@@ -9,6 +9,7 @@
 <meta name="apple-mobile-web-app-title" content="Feldbuch">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="leaflet.css">
 <title>Feldbuch</title>
 <style>
 /* VOICE: ruhig, klar, im Feld bei Sonne lesbar. IDEA: wetterfestes Feldbuch.
@@ -62,6 +63,14 @@ h2{font-size:22px;margin:4px 0 12px}
 .guess{font-size:13px;font-weight:600;color:#7a3b00;background:#fff3e0;border:1px solid #ffb74d;border-radius:99px;padding:1px 8px;margin-left:6px;vertical-align:middle}
 .sug{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}.sug:empty{display:none}.sug span{font-size:14px;color:var(--mut);width:100%}
 .sug .learn{min-height:40px;font-size:15px;border-radius:99px;background:var(--bg);border-color:var(--pri)}
+.map{height:260px;border-radius:14px;border:1.5px solid var(--line);margin:0 0 6px;z-index:0}
+#mapwrap[hidden]{display:none}#mapwrap{margin-bottom:14px}
+.pin{width:26px;height:26px;border-radius:50% 50% 50% 0;background:var(--hi);border:2px solid #fff;transform:rotate(-45deg);box-shadow:0 1px 4px rgba(0,0,0,.45);display:grid;place-items:center}
+.pin b{transform:rotate(45deg);font:700 12px system-ui;color:#111}
+.leaflet-container{font:14px system-ui}
+.leaflet-control-layers-toggle{background-image:none!important;width:auto!important;height:36px!important;padding:0 12px;display:grid!important;place-items:center;font:600 14px system-ui;color:#111;text-decoration:none}
+.leaflet-control-layers-toggle::after{content:'Karte'}
+.leaflet-retina .leaflet-control-layers-toggle{background-image:none!important}.leaflet-control-layers-expanded{font-size:15px;line-height:1.7}
 .lrow{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;border-bottom:1px solid var(--line)}.lrow button{min-height:36px;font-size:14px}
 .chip{display:inline-block;font-size:14px;border-radius:99px;padding:3px 10px;margin:4px 4px 0 0;background:var(--bg);border:1px solid var(--line)}
 .big{flex:1 1 220px;min-height:64px;font-size:21px;background:var(--hi);border-color:var(--hi);color:#111}
@@ -75,6 +84,10 @@ h2{font-size:22px;margin:4px 0 12px}
 <textarea id="t" aria-label="Beobachtung diktieren" placeholder="Tippen, dann Mikrofon der Tastatur: z. B. singender Baumpieper, ein Männchen, 50 m nördlich" autocomplete="off" spellcheck="false"></textarea>
 <p class="hint">Zeit und Position werden beim ersten Wort festgehalten. Mit „50 m nördlich“ wird die Position des Tiers berechnet. Alles nach „Bemerkung“ bleibt wörtlich. Die Gruppenwahl oben gilt nur für Arten, die nicht erkannt werden.</p>
 <div class="chips" id="prev"></div>
+<div id="mapwrap" hidden>
+  <div class="map" id="map"></div>
+  <p class="hint" id="maphint">Blau: dein Standort. Orange: Fundort. Punkt ziehen oder in die Karte tippen, um den Fundort zu korrigieren.</p>
+</div>
 <div class="row">
   <button class="big" id="save">Speichern</button>
   <button id="clr">Leeren</button>
@@ -203,6 +216,8 @@ dialog form{padding:18px;overflow:auto;max-height:90vh}
     <div class="f"><label for="e-lat">Breite (Tier)</label><input id="e-lat" inputmode="decimal"></div>
     <div class="f"><label for="e-lon">Länge (Tier)</label><input id="e-lon" inputmode="decimal"></div>
   </div>
+  <div class="map" id="emap"></div>
+  <p class="hint">Orangen Punkt ziehen oder in die Karte tippen, um den Fundort zu verschieben.</p>
   <div class="row" style="margin-top:6px">
     <button type="submit" style="flex:1 1 140px;background:var(--pri);color:#fff;border-color:var(--pri)">Übernehmen</button>
     <button type="button" id="e-re" style="flex:1 1 140px">Diktat neu auswerten</button>
@@ -214,6 +229,7 @@ dialog form{padding:18px;overflow:auto;max-height:90vh}
 <datalist id="kllist"></datalist>
 <datalist id="agelist"><option value="ad"><option value="immat"><option value="juv"><option value="pull."><option value="Imago"><option value="Ei"><option value="Raupe"><option value="Larve"><option value="Puppe"><option value="Exuvie"></datalist>
 
+<script src="leaflet.js"></script>
 <script src="parser.js"></script>
 <script>
 {
@@ -269,6 +285,7 @@ else navigator.geolocation.watchPosition(p => {
     fix = toFix(p);
     setGps('± ' + fix.acc + ' m', fix.acc <= 20 ? 'ok' : fix.acc <= 60 ? 'mid' : 'bad');
     addTrack();
+    if (T.value.trim() && !(pend && pend.fix) && !$('#mapwrap').hidden) drawMap(lastRecs);
   }, e => setGps(e.code === 1 ? 'GPS nicht erlaubt' : 'kein Signal', 'bad'),
   { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
 const getFix = () => new Promise(res => {
@@ -277,6 +294,7 @@ const getFix = () => new Promise(res => {
 });
 // Tierposition aus Beobachterposition + Entfernung/Richtung
 function place(o) {
+  if (o.manuell === 'ja') return o;
   if (o.blat === '' || o.blat == null) { o.lat = ''; o.lon = ''; return o; }
   if (+o.dist > 0 && o.dir in BEAR) { const p = FB.offsetPos(+o.blat, +o.blon, +o.dist, BEAR[o.dir]); o.lat = r6(p.lat); o.lon = r6(p.lon); }
   else { o.lat = o.blat; o.lon = o.blon; }
@@ -307,7 +325,9 @@ function preview() {
   const v = T.value.trim();
   if (v && !pend) pend = { time: new Date(), fix: fix && Date.now() - fix.t < 30000 ? { ...fix } : null };
   if (!v) pend = null;
-  $('#prev').innerHTML = v ? parse(v).map(recHtml).join('') : '';
+  const recs = v ? parse(v) : [];
+  $('#prev').innerHTML = recs.map(recHtml).join('');
+  drawMap(recs);
 }
 let pt = null;
 function learn(phrase, name) {
@@ -318,23 +338,123 @@ function learn(phrase, name) {
 }
 $('#prev').addEventListener('click', e => { const b = e.target.closest('.learn'); if (!b) return; learn(b.dataset.phrase, b.dataset.name); preview(); });
 T.addEventListener('input', () => { if (T.value.trim() && !pend) preview(); clearTimeout(pt); pt = setTimeout(preview, 250); });
-$('#clr').onclick = () => { T.value = ''; preview(); T.focus(); };
+$('#clr').onclick = () => { T.value = ''; manual = {}; preview(); T.focus(); };
 $('#save').onclick = async () => {
   const raw = T.value.trim();
   if (!raw) { T.focus(); return; }
   const when = pend ? pend.time : new Date();
   let f = (pend && pend.fix) || (fix && Date.now() - fix.t < 30000 ? fix : null);
   if (!f) { $('#save').textContent = 'Warte auf GPS …'; f = await getFix(); $('#save').textContent = 'Speichern'; }
-  const recs = parse(raw).map(r => {
+  const recs = parse(raw).map((r, i) => {
     const o = Object.assign({ id: uid(), datum: dstr(when), zeit: tstr(when), ts: when.getTime(), diktat: raw,
       blat: f ? r6(f.lat) : '', blon: f ? r6(f.lon) : '', acc: f ? f.acc : '', hoehe: f ? f.alt : '',
       dist: r.off ? r.off.dist : '', dir: r.off ? r.off.dir : '' }, r);
-    o.unsicher = r.unsicher ? 'ja' : ''; delete o.off; delete o.vorschlaege; return place(o);
+    o.unsicher = r.unsicher ? 'ja' : ''; delete o.off; delete o.vorschlaege; place(o);
+    if (manual[i] && o.blat !== '') setManual(o, manual[i].lat, manual[i].lng);
+    return o;
   });
+  manual = {};
   obs.push(...recs); saveObs();
   T.value = ''; pend = null; preview(); render();
   toast((f ? '' : 'Ohne Position! ') + 'Gespeichert: ' + recs.map(r => artName(r) || '?').join(', '));
 };
+
+
+/* ---------- Karte ---------- */
+let manual = {};
+const DIRS8 = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
+function bearing(a, b) {
+  const r = Math.PI / 180, y = Math.sin((b.lon - a.lon) * r) * Math.cos(b.lat * r),
+    x = Math.cos(a.lat * r) * Math.sin(b.lat * r) - Math.sin(a.lat * r) * Math.cos(b.lat * r) * Math.cos((b.lon - a.lon) * r);
+  return (Math.atan2(y, x) / r + 360) % 360;
+}
+function setManual(o, lat, lng) {
+  o.lat = r6(lat); o.lon = r6(lng); o.manuell = 'ja';
+  const a = { lat: +o.blat, lon: +o.blon }, b = { lat: o.lat, lon: o.lon };
+  const d = Math.round(dist(a, b));
+  o.dist = d >= 3 ? d : ''; o.dir = d >= 3 ? DIRS8[Math.round(bearing(a, b) / 45) % 8] : '';
+}
+function baseLayers() {
+  const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' });
+  const topo = L.tileLayer('https://sgx.geodatenzentrum.de/wmts_topplus_open/tile/1.0.0/web/default/WEBMERCATOR/{z}/{y}/{x}.png', { maxZoom: 18, attribution: '© BKG TopPlusOpen' });
+  const dop = L.tileLayer.wms('https://www.wms.nrw.de/geobasis/wms_nw_dop', { layers: 'nw_dop_rgb', format: 'image/jpeg', maxZoom: 20, attribution: '© Geobasis NRW' });
+  return { 'OpenStreetMap': osm, 'Topografische Karte (BKG)': topo, 'Luftbild NRW': dop };
+}
+function makeMap(el) {
+  const layers = baseLayers();
+  const name = LS.get('fb_layer', 'OpenStreetMap');
+  const m = L.map(el, { zoomControl: true, attributionControl: true }).setView([51.2, 10.4], 6);
+  (layers[name] || layers['OpenStreetMap']).addTo(m);
+  L.control.layers(layers, null, { position: 'topright' }).addTo(m);
+  m.on('baselayerchange', e => LS.set('fb_layer', e.name));
+  m._grp = L.layerGroup().addTo(m);
+  return m;
+}
+const pinIcon = n => L.divIcon({ className: '', html: '<div class="pin"><b>' + n + '</b></div>', iconSize: [26, 26], iconAnchor: [13, 26] });
+function drawObserver(m, f) {
+  if (!f) return;
+  L.circle([f.lat, f.lon], { radius: f.acc || 10, color: '#2563eb', weight: 1, fillOpacity: .12 }).addTo(m._grp);
+  L.circleMarker([f.lat, f.lon], { radius: 7, color: '#fff', weight: 2, fillColor: '#2563eb', fillOpacity: 1 }).addTo(m._grp);
+}
+let pmap = null, pmapKey = '', psel = 0;
+function drawMap(recs) {
+  const f = (pend && pend.fix) || fix;
+  const show = recs.length && f && window.L;
+  $('#mapwrap').hidden = !show;
+  if (!show) { if (!recs.length) manual = {}; return; }
+  if (!pmap) {
+    pmap = makeMap('map');
+    pmap.on('click', e => { manual[psel] = e.latlng; drawMap(lastRecs); });
+  }
+  lastRecs = recs;
+  pmap._grp.clearLayers();
+  drawObserver(pmap, f);
+  const pts = [[f.lat, f.lon]];
+  recs.forEach((r, i) => {
+    let ll;
+    if (manual[i]) ll = manual[i];
+    else if (r.off && r.off.dir in BEAR) { const p = FB.offsetPos(f.lat, f.lon, r.off.dist, BEAR[r.off.dir]); ll = L.latLng(p.lat, p.lon); }
+    else ll = L.latLng(f.lat, f.lon);
+    const mk = L.marker(ll, { draggable: true, icon: pinIcon(recs.length > 1 ? i + 1 : '') }).addTo(pmap._grp);
+    mk.on('dragend', () => { manual[i] = mk.getLatLng(); psel = i; drawMap(lastRecs); });
+    mk.on('click', () => { psel = i; });
+    pts.push([ll.lat, ll.lng]);
+  });
+  const key = recs.length + '|' + f.t;
+  setTimeout(() => {
+    pmap.invalidateSize();
+    if (key !== pmapKey) { pmap.fitBounds(pts, { padding: [40, 40], maxZoom: 18 }); pmapKey = key; }
+  }, 30);
+  const changed = Object.keys(manual).length;
+  $('#maphint').textContent = changed ? 'Fundort manuell angepasst. Wird so gespeichert.' : 'Blau: dein Standort. Orange: Fundort. Punkt ziehen oder in die Karte tippen, um den Fundort zu korrigieren.';
+}
+let lastRecs = [];
+let emap = null, emk = null;
+function drawEditMap() {
+  if (!window.L || !cur) return;
+  const has = cur.lat !== '' && cur.lat != null;
+  $('#emap').style.display = has ? '' : 'none';
+  if (!has) return;
+  if (!emap) {
+    emap = makeMap('emap');
+    emap.on('click', e => moveEdit(e.latlng));
+  }
+  emap._grp.clearLayers();
+  if (cur.blat !== '') drawObserver(emap, { lat: +cur.blat, lon: +cur.blon, acc: +cur.acc || 10 });
+  emk = L.marker([+cur.lat, +cur.lon], { draggable: true, icon: pinIcon('') }).addTo(emap._grp);
+  emk.on('dragend', () => moveEdit(emk.getLatLng()));
+  emap.invalidateSize();
+  emap.setView([+cur.lat, +cur.lon], 17);
+}
+function moveEdit(ll) {
+  emk.setLatLng(ll);
+  $('#e-lat').value = r6(ll.lat); $('#e-lon').value = r6(ll.lng); latDirty = true;
+  if (cur.blat !== '') {
+    const a = { lat: +cur.blat, lon: +cur.blon }, b = { lat: ll.lat, lon: ll.lng }, d = Math.round(dist(a, b));
+    $('#e-dist').value = d >= 3 ? d : ''; $('#e-dir').value = d >= 3 ? DIRS8[Math.round(bearing(a, b) / 45) % 8] : '';
+  }
+}
+['e-dist', 'e-dir'].forEach(id => $('#' + id).addEventListener('change', () => { latDirty = false; }));
 
 /* ---------- Liste ---------- */
 function itemHtml(o) {
@@ -427,6 +547,7 @@ function openEdit(id) {
   klList(); latDirty = false; editSug();
   $('#e-del').textContent = 'Löschen'; delete $('#e-del').dataset.arm;
   dlg.showModal();
+  setTimeout(drawEditMap, 50);
 }
 function editSug() {
   const r = FB.parse($('#e-dik').value || '', idx, S.mode)[0];
@@ -461,7 +582,8 @@ $('#ef').addEventListener('submit', e => {
   }
   { const h = lookup(cur.wiss || '') || lookup(cur.art || ''); cur.rl = h ? h.rl : ''; }
   if (cur.art || cur.wiss) { const p = FB.parse(cur.diktat || '', idx, S.mode)[0]; if (p && (p.art === cur.art && p.wiss === cur.wiss) && !p.unsicher) cur.unsicher = ''; }
-  if (!latDirty) place(cur);
+  if (latDirty && cur.blat !== '' && cur.lat !== '') setManual(cur, +cur.lat, +cur.lon);
+  else { cur.manuell = ''; place(cur); }
   const d = new Date(cur.datum + 'T' + (cur.zeit || '00:00:00')); if (!isNaN(d)) cur.ts = d.getTime();
   saveObs(); dlg.close(); render(); toast('Geändert');
 });
@@ -469,7 +591,7 @@ $('#ef').addEventListener('submit', e => {
 /* ---------- Export ---------- */
 const COLS = [['Nr', 'nr'], ['Datum', 'datum'], ['Uhrzeit', 'zeit'], ['Gruppe', 'gruppe'], ['Art_deutsch', 'art'], ['Art_wiss', 'wiss'], ['Art_unsicher', 'unsicher'], ['RL_D', 'rl'], ['Anzahl', 'anzahl'], ['Zählung', 'zaehlung'],
   ['Häufigkeitsklasse', 'klasse'], ['Geschlecht', 'geschlecht'], ['Alter_Stadium', 'alter'], ['Verhalten', 'verhalten'], ['Brutzeitcode', 'bzc'], ['Pflanze_Substrat', 'pflanze'],
-  ['Bemerkung', 'bemerkung'], ['Breite', 'lat'], ['Länge', 'lon'], ['Entfernung_m', 'dist'], ['Richtung', 'dir'], ['Beob_Breite', 'blat'], ['Beob_Länge', 'blon'],
+  ['Bemerkung', 'bemerkung'], ['Breite', 'lat'], ['Länge', 'lon'], ['Entfernung_m', 'dist'], ['Richtung', 'dir'], ['Ort_manuell', 'manuell'], ['Beob_Breite', 'blat'], ['Beob_Länge', 'blon'],
   ['GPS_Genauigkeit_m', 'acc'], ['Höhe_m', 'hoehe'], ['Projekt', 'projekt'], ['Beobachter', 'beobachter'], ['Diktat', 'diktat']];
 function sel() {
   const v = $('#xr').value, g = $('#xg').value;
