@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#123d2c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Feldbuch">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Feldbuch</title>
+<style>
+/* VOICE: ruhig, klar, im Feld bei Sonne lesbar. IDEA: wetterfestes Feldbuch.
+   PICTURE: großes Diktatfeld + live erkannte Merkmale. COLOUR: Weiß, Waldgrün, Signalorange.
+   TYPE: Systemschrift, groß. LAYOUT: eine Spalte, Tab-Leiste unten für den Daumen. */
+:root{--bg:#fff;--ink:#101512;--mut:#56605a;--line:#d7ddd9;--card:#f1f5f2;--pri:#123d2c;--hi:#ff6a13;--bad:#c62828}
+@media (prefers-color-scheme:dark){:root{--bg:#0c120f;--ink:#edf3ef;--mut:#9fb0a6;--line:#25332b;--card:#15201a;--pri:#1f5a42;--bad:#ff7b7b}}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;min-height:48px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);padding:0 16px;font-weight:600}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid var(--hi);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+header{position:sticky;top:0;z-index:5;background:var(--pri);color:#fff;padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header h1{font-size:20px;margin:0;margin-right:auto}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:15px;font-weight:600;background:rgba(255,255,255,.12);border-radius:99px;padding:6px 12px;white-space:nowrap}
+.dot{width:10px;height:10px;border-radius:50%;background:#999}
+.dot.ok{background:#4ade80}.dot.mid{background:#fbbf24}.dot.bad{background:#f87171}
+main{padding:16px 16px calc(96px + env(safe-area-inset-bottom));max-width:720px;margin:0 auto}
+section[hidden]{display:none}
+h2{font-size:22px;margin:4px 0 12px}
+.warn{background:#fff3e0;color:#7a3b00;border:1.5px solid #ffb74d;border-radius:12px;padding:10px 14px;margin-bottom:12px;font-size:15px}
+.warn:empty{display:none}
+.hint{color:var(--mut);font-size:15px;margin:8px 2px 14px}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+</style>
+<header>
+  <h1>Feldbuch</h1>
+  <span class="pill"><span class="dot" id="gdot"></span><span id="gtxt">GPS startet…</span></span>
+  <span class="pill" id="cnt">0 heute</span>
+</header>
+
+<main>
+<div class="warn" id="warn"></div>
+<div class="warn" id="inst" hidden>Tipp fürs iPhone: Vor dem ersten Geländeeinsatz in Safari auf <b>Teilen → Zum Home-Bildschirm</b> tippen und die App nur noch von dort öffnen. Die Daten in Safari und in der installierten App sind getrennt.</div>
+
+<section id="v-cap">
+<style>
+.modes{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 12px;margin:0 -2px;scrollbar-width:none}
+.modes button{flex:none;min-height:40px;font-size:15px;font-weight:500;border-radius:99px;padding:0 14px}
+.modes button[aria-pressed=true]{background:var(--pri);border-color:var(--pri);color:#fff}
+#t{width:100%;min-height:140px;font-size:21px;line-height:1.35;padding:14px;border:2px solid var(--line);border-radius:14px;background:var(--bg);resize:vertical}
+#t:focus{border-color:var(--pri)}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.rec{border:1.5px solid var(--line);border-radius:14px;padding:10px 12px;width:100%;background:var(--card)}
+.rec b{font-size:19px}.rec i{color:var(--mut);font-size:15px;margin-left:6px}.miss{color:var(--bad)}
+.chip{display:inline-block;font-size:14px;border-radius:99px;padding:3px 10px;margin:4px 4px 0 0;background:var(--bg);border:1px solid var(--line)}
+.big{flex:1 1 220px;min-height:64px;font-size:21px;background:var(--hi);border-color:var(--hi);color:#111}
+.opts{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
+.tog{font-weight:500;font-size:15px}
+.tog[aria-pressed=true]{background:var(--pri);border-color:var(--pri);color:#fff}
+#toast{position:fixed;left:50%;bottom:calc(92px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;font-weight:600;max-width:90vw;opacity:0;pointer-events:none;transition:opacity .2s}
+#toast.on{opacity:1}
+</style>
+<div class="modes" id="modes" role="group" aria-label="Artengruppe"></div>
+<textarea id="t" aria-label="Beobachtung diktieren" placeholder="Tippen, dann Mikrofon der Tastatur: z. B. singender Baumpieper, ein Männchen, 50 m nördlich" autocomplete="off" spellcheck="false"></textarea>
+<p class="hint">Zeit und Position werden beim ersten Wort festgehalten. Mit „50 m nördlich“ wird die Position des Tiers berechnet. Alles nach „Bemerkung“ bleibt wörtlich. Die Gruppenwahl oben gilt nur für Arten, die nicht erkannt werden.</p>
+<div class="chips" id="prev"></div>
+<div class="row">
+  <button class="big" id="save">Speichern</button>
+  <button id="clr">Leeren</button>
+</div>
+<div class="opts">
+  <button class="tog" id="trk" aria-pressed="false">Route aufzeichnen</button>
+  <button class="tog" id="wake" aria-pressed="false">Bildschirm anlassen</button>
+</div>
+<div id="lastbox" style="margin-top:22px"></div>
+</section>
+
+<section id="v-list" hidden>
+<style>
+.day{font-size:15px;color:var(--mut);font-weight:700;margin:18px 2px 6px}
+.item{display:grid;grid-template-columns:auto 1fr auto;gap:2px 12px;align-items:baseline;width:100%;text-align:left;font-weight:400;padding:10px 12px;margin-bottom:8px;height:auto}
+.item .tm{font-variant-numeric:tabular-nums;color:var(--mut);font-size:15px;white-space:nowrap}
+.item .sp{font-weight:700;font-size:18px}
+.item .sp i{font-weight:400;font-size:14px;color:var(--mut)}
+.item .n{font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.item .dt{grid-column:2/4;font-size:14px;color:var(--mut)}
+.empty{color:var(--mut);padding:24px 4px}
+#q{width:100%;min-height:48px;border:1.5px solid var(--line);border-radius:12px;padding:0 14px;background:var(--bg);font-size:16px}
+</style>
+<h2>Beobachtungen</h2>
+<input id="q" type="search" placeholder="Suchen (Art, Gruppe, Verhalten, Datum …)" aria-label="Suchen">
+<div id="list"></div>
+</section>
+
+<section id="v-exp" hidden>
+<style>
+.f{display:grid;gap:6px;margin-bottom:14px}
+.f label{font-size:15px;font-weight:600}
+.f input,.f select,.f textarea{min-height:48px;border:1.5px solid var(--line);border-radius:12px;padding:8px 12px;background:var(--bg);font-size:16px;width:100%}
+.stat{background:var(--card);border-radius:14px;padding:14px;margin-bottom:16px;font-size:16px}
+.stat strong{font-size:28px;display:block;font-variant-numeric:tabular-nums}
+.danger{color:var(--bad);border-color:var(--bad);background:transparent}
+</style>
+<h2>Export</h2>
+<div class="stat" id="expstat"></div>
+<div class="f"><label for="xr">Zeitraum</label><select id="xr"></select></div>
+<div class="f"><label for="xg">Gruppe</label><select id="xg"></select></div>
+<div class="row">
+  <button id="xcsv" style="flex:1 1 140px">Tabelle (CSV)</button>
+  <button id="xgeo" style="flex:1 1 140px">GeoJSON (QGIS)</button>
+  <button id="xgpx" style="flex:1 1 140px">GPX mit Route</button>
+</div>
+<p class="hint">Auf dem iPhone öffnet sich das Teilen-Menü: „In Dateien sichern“, AirDrop an den Mac oder per Mail. Die CSV hat Semikolons und öffnet sich direkt in Excel. Die Daten liegen nur auf diesem Gerät, also regelmäßig exportieren.</p>
+</section>
+
+<section id="v-set" hidden>
+<h2>Optionen</h2>
+<div class="f"><label for="s-obs">Beobachter/in</label><input id="s-obs" autocomplete="name"></div>
+<div class="f"><label for="s-prj">Projekt / Gebiet</label><input id="s-prj"></div>
+<div class="f"><label for="s-dec">Dezimalzeichen für Koordinaten in der CSV</label>
+  <select id="s-dec"><option value=",">Komma (deutsches Excel)</option><option value=".">Punkt (GIS, internationale Programme)</option></select></div>
+<div class="f"><label for="s-sp">Artenliste</label>
+  <textarea id="s-sp" rows="12" spellcheck="false" style="font-size:14px;font-family:ui-monospace,Menlo,monospace"></textarea></div>
+<p class="hint" style="margin-top:-6px">Aufbau: „# Gruppe“ als Überschrift, darunter je Zeile „Deutscher Name | Wissenschaftlicher Name | RL-Kategorie = Alternativnamen“. RL-Kategorie und Alternativnamen sind optional; Arten ohne deutschen Namen beginnen mit „|“.</p>
+<div class="row">
+  <button id="s-spsave" style="flex:1 1 160px">Artenliste übernehmen</button>
+  <button id="s-spimp" style="flex:1 1 160px">Liste aus Datei anhängen</button>
+  <button id="s-spdef" style="flex:1 1 160px">Standardliste</button>
+</div>
+<input type="file" id="s-file" accept=".txt,.csv,text/plain,text/csv" hidden>
+<p class="hint" id="s-store"></p>
+<div class="f" style="margin-top:22px"><label for="s-del">Alle Daten löschen: „LÖSCHEN“ eintippen</label><input id="s-del" autocomplete="off"></div>
+<button class="danger" id="s-delbtn" style="width:100%">Alle Beobachtungen und Route löschen</button>
+</section>
+</main>
+
+<style>
+nav{position:fixed;left:0;right:0;bottom:0;z-index:5;display:grid;grid-template-columns:repeat(4,1fr);background:var(--bg);border-top:1.5px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+nav button{border:0;background:transparent;font-size:15px;min-height:56px;color:var(--mut);border-radius:10px;padding:0 4px}
+nav button[aria-current=true]{color:var(--pri);background:var(--card)}
+@media (prefers-color-scheme:dark){nav button[aria-current=true]{color:#8fe3b8}}
+dialog{border:0;border-radius:18px;padding:0;width:min(560px,94vw);max-height:90vh;background:var(--bg);color:var(--ink)}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+dialog form{padding:18px;overflow:auto;max-height:90vh}
+.g2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 10px}
+</style>
+<nav>
+  <button data-v="cap" aria-current="true">Erfassen</button>
+  <button data-v="list">Liste</button>
+  <button data-v="exp">Export</button>
+  <button data-v="set">Optionen</button>
+</nav>
+<div id="toast" role="status"></div>
+
+<dialog id="dlg"><form id="ef">
+  <h2 style="margin-top:0">Beobachtung bearbeiten</h2>
+  <div class="f"><label for="e-art">Art (deutsch)</label><input id="e-art" list="splist"></div>
+  <div class="f"><label for="e-wiss">Art (wissenschaftlich)</label><input id="e-wiss" list="splist" style="font-style:italic"></div>
+  <div class="g2">
+    <div class="f"><label for="e-grp">Gruppe</label><select id="e-grp"></select></div>
+    <div class="f"><label for="e-kl">Häufigkeitsklasse</label><input id="e-kl" list="kllist"></div>
+    <div class="f"><label for="e-anz">Anzahl</label><input id="e-anz" inputmode="numeric"></div>
+    <div class="f"><label for="e-zae">Zählung</label><select id="e-zae"><option value="">genau</option><option>ca.</option><option>mind.</option></select></div>
+    <div class="f"><label for="e-sex">Geschlecht</label><input id="e-sex"></div>
+    <div class="f"><label for="e-alt">Alter / Stadium</label><input id="e-alt" list="agelist"></div>
+  </div>
+  <div class="f"><label for="e-beh">Verhalten</label><input id="e-beh"></div>
+  <div class="g2">
+    <div class="f"><label for="e-bzc">Brutzeitcode</label><select id="e-bzc"></select></div>
+    <div class="f"><label for="e-pfl">Pflanze / Substrat</label><input id="e-pfl"></div>
+  </div>
+  <div class="f"><label for="e-bem">Bemerkung</label><input id="e-bem"></div>
+  <div class="f"><label for="e-dik">Diktat (Originaltext)</label><textarea id="e-dik" rows="2"></textarea></div>
+  <div class="g2">
+    <div class="f"><label for="e-dat">Datum</label><input id="e-dat" type="date"></div>
+    <div class="f"><label for="e-zeit">Uhrzeit</label><input id="e-zeit" type="time" step="1"></div>
+    <div class="f"><label for="e-dist">Entfernung (m)</label><input id="e-dist" inputmode="numeric"></div>
+    <div class="f"><label for="e-dir">Richtung</label><select id="e-dir"><option value="">–</option><option>N</option><option>NO</option><option>O</option><option>SO</option><option>S</option><option>SW</option><option>W</option><option>NW</option></select></div>
+    <div class="f"><label for="e-lat">Breite (Tier)</label><input id="e-lat" inputmode="decimal"></div>
+    <div class="f"><label for="e-lon">Länge (Tier)</label><input id="e-lon" inputmode="decimal"></div>
+  </div>
+  <div class="row" style="margin-top:6px">
+    <button type="submit" style="flex:1 1 140px;background:var(--pri);color:#fff;border-color:var(--pri)">Übernehmen</button>
+    <button type="button" id="e-re" style="flex:1 1 140px">Diktat neu auswerten</button>
+    <button type="button" id="e-del" class="danger" style="flex:1 1 140px">Löschen</button>
+    <button type="button" id="e-x" style="flex:1 1 140px">Abbrechen</button>
+  </div>
+</form></dialog>
+<datalist id="splist"></datalist>
+<datalist id="kllist"></datalist>
+<datalist id="agelist"><option value="ad"><option value="immat"><option value="juv"><option value="pull."><option value="Imago"><option value="Ei"><option value="Raupe"><option value="Larve"><option value="Puppe"><option value="Exuvie"></datalist>
+
+<script src="parser.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let storeOk = true;
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { storeOk = false; return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; }
+    catch (e) { warn('Speichern auf dem Gerät fehlgeschlagen. Bitte sofort exportieren!'); return false; } }
+};
+function warn(m) { $('#warn').textContent = m; }
+
+let obs = LS.get('fb_obs', []);
+let track = LS.get('fb_track', []);
+const S = Object.assign({ observer: '', project: '', dec: ',', species: FB.DEFAULT_SPECIES, trackOn: false, lastExport: 0, mode: 'Auto' }, LS.get('fb_set', {}));
+if (!S.species.includes('|')) S.species = FB.DEFAULT_SPECIES; // alte Liste ohne wiss. Namen ersetzen
+let idx = FB.buildSpecies(S.species);
+const saveObs = () => LS.set('fb_obs', obs);
+const saveSet = () => LS.set('fb_set', S);
+if (!storeOk) warn('Dieser Browser erlaubt keine lokale Speicherung. Beobachtungen gehen beim Schließen verloren.');
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+if (isIOS && !navigator.standalone) $('#inst').hidden = false;
+
+const pad = n => String(n).padStart(2, '0');
+const dstr = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const tstr = d => pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+const today = () => dstr(new Date());
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const r6 = x => +(+x).toFixed(6);
+const BEAR = { N: 0, NO: 45, O: 90, SO: 135, S: 180, SW: 225, W: 270, NW: 315 };
+const artName = o => o.art || o.wiss || '';
+
+function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 2600); }
+
+/* ---------- GPS ---------- */
+let fix = null;
+const toFix = p => ({ lat: p.coords.latitude, lon: p.coords.longitude, acc: Math.round(p.coords.accuracy),
+  alt: p.coords.altitude != null ? Math.round(p.coords.altitude) : '', t: Date.now() });
+function setGps(txt, cls) { $('#gtxt').textContent = txt; $('#gdot').className = 'dot ' + (cls || ''); }
+function dist(a, b) { const R = 6371000, r = Math.PI / 180, dLa = (b.lat - a.lat) * r, dLo = (b.lon - a.lon) * r;
+  const x = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); }
+function addTrack() {
+  if (!S.trackOn || !fix || fix.acc > 50) return;
+  const l = track[track.length - 1];
+  if (!l || dist({ lat: l[0], lon: l[1] }, fix) > 15) { track.push([r6(fix.lat), r6(fix.lon), fix.t, fix.acc]); LS.set('fb_track', track); }
+}
+if (!('geolocation' in navigator)) setGps('kein GPS', 'bad');
+else if (!window.isSecureContext) setGps('GPS nur über https', 'bad');
+else navigator.geolocation.watchPosition(p => {
+    fix = toFix(p);
+    setGps('± ' + fix.acc + ' m', fix.acc <= 20 ? 'ok' : fix.acc <= 60 ? 'mid' : 'bad');
+    addTrack();
+  }, e => setGps(e.code === 1 ? 'GPS nicht erlaubt' : 'kein Signal', 'bad'),
+  { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+const getFix = () => new Promise(res => {
+  if (!navigator.geolocation) return res(null);
+  navigator.geolocation.getCurrentPosition(p => res(toFix(p)), () => res(null), { enableHighAccuracy: true, timeout: 8000, maximumAge: 10000 });
+});
+// Tierposition aus Beobachterposition + Entfernung/Richtung
+function place(o) {
+  if (o.blat === '' || o.blat == null) { o.lat = ''; o.lon = ''; return o; }
+  if (+o.dist > 0 && o.dir in BEAR) { const p = FB.offsetPos(+o.blat, +o.blon, +o.dist, BEAR[o.dir]); o.lat = r6(p.lat); o.lon = r6(p.lon); }
+  else { o.lat = o.blat; o.lon = o.blon; }
+  return o;
+}
+
+/* ---------- Gruppen-Modus ---------- */
+function renderModes() {
+  $('#modes').innerHTML = ['Auto', ...FB.GROUPS].map(g => '<button type="button" data-m="' + esc(g) + '" aria-pressed="' + (S.mode === g) + '">' + esc(g) + '</button>').join('');
+}
+$('#modes').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; S.mode = b.dataset.m; saveSet(); renderModes(); preview(); });
+
+/* ---------- Erfassen ---------- */
+let pend = null;
+const T = $('#t');
+const parse = raw => FB.parse(raw, idx, S.mode);
+function recHtml(r) {
+  const n = r.klasse || (r.anzahl !== '' ? (r.zaehlung ? r.zaehlung + ' ' : '') + r.anzahl + ' Ind.' : '');
+  const c = [r.gruppe, r.rl && r.rl !== '*' ? 'RL ' + r.rl : '', n, r.klasse && r.anzahl !== '' ? r.anzahl + ' Ind.' : '', r.geschlecht, r.alter, r.verhalten, r.bzc ? 'BZC ' + r.bzc : '', r.pflanze ? 'an ' + r.pflanze : '',
+    r.off ? r.off.dist + ' m ' + r.off.dir : '', r.bemerkung ? 'Bem.: ' + r.bemerkung : ''].filter(Boolean).map(x => '<span class="chip">' + esc(x) + '</span>').join('');
+  const head = r.art || r.wiss ? '<b>' + esc(r.art || r.wiss) + '</b>' + (r.art && r.wiss ? '<i>' + esc(r.wiss) + '</i>' : '') : '<b class="miss">Art nicht erkannt</b>';
+  return '<div class="rec">' + head + '<div>' + c + '</div></div>';
+}
+function preview() {
+  const v = T.value.trim();
+  if (v && !pend) pend = { time: new Date(), fix: fix && Date.now() - fix.t < 30000 ? { ...fix } : null };
+  if (!v) pend = null;
+  $('#prev').innerHTML = v ? parse(v).map(recHtml).join('') : '';
+}
+let pt = null;
+T.addEventListener('input', () => { if (T.value.trim() && !pend) preview(); clearTimeout(pt); pt = setTimeout(preview, 250); });
+$('#clr').onclick = () => { T.value = ''; preview(); T.focus(); };
+$('#save').onclick = async () => {
+  const raw = T.value.trim();
+  if (!raw) { T.focus(); return; }
+  const when = pend ? pend.time : new Date();
+  let f = (pend && pend.fix) || (fix && Date.now() - fix.t < 30000 ? fix : null);
+  if (!f) { $('#save').textContent = 'Warte auf GPS …'; f = await getFix(); $('#save').textContent = 'Speichern'; }
+  const recs = parse(raw).map(r => {
+    const o = Object.assign({ id: uid(), datum: dstr(when), zeit: tstr(when), ts: when.getTime(), diktat: raw,
+      blat: f ? r6(f.lat) : '', blon: f ? r6(f.lon) : '', acc: f ? f.acc : '', hoehe: f ? f.alt : '',
+      dist: r.off ? r.off.dist : '', dir: r.off ? r.off.dir : '' }, r);
+    delete o.off; return place(o);
+  });
+  obs.push(...recs); saveObs();
+  T.value = ''; pend = null; preview(); render();
+  toast((f ? '' : 'Ohne Position! ') + 'Gespeichert: ' + recs.map(r => artName(r) || '?').join(', '));
+};
+
+/* ---------- Liste ---------- */
+function itemHtml(o) {
+  const d = [o.gruppe, o.rl && o.rl !== '*' ? 'RL ' + o.rl : '', o.geschlecht, o.alter, o.verhalten, o.bzc && 'BZC ' + o.bzc, o.pflanze && 'an ' + o.pflanze, o.dist && o.dir ? o.dist + ' m ' + o.dir : '', o.bemerkung,
+    o.blat === '' ? 'ohne Position' : '± ' + o.acc + ' m'].filter(Boolean).join(' · ');
+  const n = o.klasse || (o.zaehlung ? o.zaehlung + ' ' : '') + o.anzahl;
+  const nm = artName(o) ? esc(artName(o)) + (o.art && o.wiss ? ' <i>' + esc(o.wiss) + '</i>' : '') : '<span class="miss">Art?</span>';
+  return '<button class="item" data-id="' + esc(o.id) + '"><span class="tm">' + esc(String(o.zeit).slice(0, 5)) + '</span><span class="sp">' + nm +
+    '</span><span class="n">' + esc(n) + '</span><span class="dt">' + esc(d) + '</span></button>';
+}
+function render() {
+  const q = FB.norm($('#q').value || '');
+  const rows = obs.filter(o => !q || FB.norm([o.art, o.wiss, o.gruppe, o.verhalten, o.bemerkung, o.diktat, o.datum, o.pflanze].join(' ')).includes(q))
+    .sort((a, b) => b.ts - a.ts);
+  let html = '', day = '';
+  for (const o of rows) { if (o.datum !== day) { day = o.datum; html += '<div class="day">' + esc(new Date(day + 'T12:00').toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })) + '</div>'; } html += itemHtml(o); }
+  $('#list').innerHTML = html || '<p class="empty">' + (obs.length ? 'Nichts gefunden.' : 'Noch keine Beobachtungen. Unter „Erfassen“ geht es los.') + '</p>';
+  $('#cnt').textContent = obs.filter(o => o.datum === today()).length + ' heute';
+  const last = obs.slice(-3).reverse();
+  $('#lastbox').innerHTML = last.length ? '<div class="day">Zuletzt (antippen zum Bearbeiten)</div>' + last.map(itemHtml).join('') : '';
+  renderExp();
+}
+$('#q').addEventListener('input', render);
+document.addEventListener('click', e => { const b = e.target.closest('.item'); if (b) openEdit(b.dataset.id); });
+
+/* ---------- Bearbeiten ---------- */
+const dlg = $('#dlg'); let cur = null;
+$('#e-bzc').innerHTML = FB.CODES.map(c => '<option value="' + c + '">' + (c || '–') + '</option>').join('');
+$('#e-grp').innerHTML = ['', ...FB.GROUPS].map(g => '<option value="' + esc(g) + '">' + (esc(g) || '–') + '</option>').join('');
+const F = { art: 'e-art', wiss: 'e-wiss', gruppe: 'e-grp', klasse: 'e-kl', anzahl: 'e-anz', zaehlung: 'e-zae', geschlecht: 'e-sex', alter: 'e-alt', verhalten: 'e-beh',
+  bzc: 'e-bzc', pflanze: 'e-pfl', bemerkung: 'e-bem', diktat: 'e-dik', datum: 'e-dat', zeit: 'e-zeit', dist: 'e-dist', dir: 'e-dir', lat: 'e-lat', lon: 'e-lon' };
+const klList = () => { $('#kllist').innerHTML = (FB.CLASSES[$('#e-grp').value] || []).map(k => '<option value="' + esc(k) + '">').join(''); };
+$('#e-grp').onchange = klList;
+function lookup(name) {
+  const n = FB.norm(name);
+  return S.species.split('\n').reduce((acc, line) => {
+    if (acc.found) return acc;
+    line = line.trim();
+    if (line[0] === '#') { acc.g = line.slice(1).trim(); return acc; }
+    const [de, sci, rl] = line.split('=')[0].split('|').map(x => (x || '').trim());
+    if ((de && FB.norm(de) === n) || (sci && FB.norm(sci) === n)) acc.found = { de: de || '', sci: sci || '', rl: rl || '', g: acc.g };
+    return acc;
+  }, { g: '', found: null }).found;
+}
+function syncName(from) {
+  const h = lookup($('#' + from).value); if (!h) return;
+  $('#e-art').value = h.de; $('#e-wiss').value = h.sci; if (h.g) { $('#e-grp').value = h.g; klList(); }
+}
+$('#e-art').addEventListener('change', () => syncName('e-art'));
+$('#e-wiss').addEventListener('change', () => syncName('e-wiss'));
+let latDirty = false;
+$('#e-lat').addEventListener('input', () => latDirty = true); $('#e-lon').addEventListener('input', () => latDirty = true);
+function openEdit(id) {
+  cur = obs.find(o => o.id === id); if (!cur) return;
+  for (const k in F) $('#' + F[k]).value = cur[k] ?? '';
+  klList(); latDirty = false;
+  $('#e-del').textContent = 'Löschen'; delete $('#e-del').dataset.arm;
+  dlg.showModal();
+}
+$('#e-x').onclick = () => dlg.close();
+$('#e-re').onclick = () => {
+  const r = FB.parse($('#e-dik').value, idx, S.mode)[0]; if (!r) return;
+  for (const k of ['art', 'wiss', 'gruppe', 'klasse', 'anzahl', 'zaehlung', 'geschlecht', 'alter', 'verhalten', 'bzc', 'pflanze', 'bemerkung']) $('#' + F[k]).value = r[k] ?? '';
+  $('#e-dist').value = r.off ? r.off.dist : ''; $('#e-dir').value = r.off ? r.off.dir : '';
+  klList();
+};
+$('#e-del').onclick = e => {
+  const b = e.currentTarget;
+  if (!b.dataset.arm) { b.dataset.arm = 1; b.textContent = 'Wirklich löschen?'; return; }
+  obs = obs.filter(o => o !== cur); saveObs(); dlg.close(); render(); toast('Gelöscht');
+};
+$('#ef').addEventListener('submit', e => {
+  e.preventDefault(); if (!cur) return;
+  for (const k in F) {
+    let v = $('#' + F[k]).value.trim();
+    if (['lat', 'lon', 'anzahl', 'dist'].includes(k) && v !== '' && !isNaN(v.replace(',', '.'))) v = +v.replace(',', '.');
+    cur[k] = v;
+  }
+  { const h = lookup(cur.wiss || '') || lookup(cur.art || ''); cur.rl = h ? h.rl : ''; }
+  if (!latDirty) place(cur);
+  const d = new Date(cur.datum + 'T' + (cur.zeit || '00:00:00')); if (!isNaN(d)) cur.ts = d.getTime();
+  saveObs(); dlg.close(); render(); toast('Geändert');
+});
+
+/* ---------- Export ---------- */
+const COLS = [['Nr', 'nr'], ['Datum', 'datum'], ['Uhrzeit', 'zeit'], ['Gruppe', 'gruppe'], ['Art_deutsch', 'art'], ['Art_wiss', 'wiss'], ['RL_D', 'rl'], ['Anzahl', 'anzahl'], ['Zählung', 'zaehlung'],
+  ['Häufigkeitsklasse', 'klasse'], ['Geschlecht', 'geschlecht'], ['Alter_Stadium', 'alter'], ['Verhalten', 'verhalten'], ['Brutzeitcode', 'bzc'], ['Pflanze_Substrat', 'pflanze'],
+  ['Bemerkung', 'bemerkung'], ['Breite', 'lat'], ['Länge', 'lon'], ['Entfernung_m', 'dist'], ['Richtung', 'dir'], ['Beob_Breite', 'blat'], ['Beob_Länge', 'blon'],
+  ['GPS_Genauigkeit_m', 'acc'], ['Höhe_m', 'hoehe'], ['Projekt', 'projekt'], ['Beobachter', 'beobachter'], ['Diktat', 'diktat']];
+function sel() {
+  const v = $('#xr').value, g = $('#xg').value;
+  return obs.filter(o => (v === 'all' || (v === 'new' ? o.ts > S.lastExport : o.datum === v)) && (!g || o.gruppe === g)).sort((a, b) => a.ts - b.ts)
+    .map((o, i) => Object.assign({}, o, { nr: i + 1, projekt: S.project, beobachter: S.observer }));
+}
+function renderExp() {
+  const days = [...new Set(obs.map(o => o.datum))].sort().reverse();
+  const old = $('#xr').value, oldg = $('#xg').value;
+  const nNew = obs.filter(o => o.ts > S.lastExport).length;
+  $('#xr').innerHTML = '<option value="all">Alle (' + obs.length + ')</option><option value="new">Noch nicht exportiert (' + nNew + ')</option>' +
+    days.map(d => '<option value="' + d + '">' + d + ' (' + obs.filter(o => o.datum === d).length + ')</option>').join('');
+  if ([...$('#xr').options].some(o => o.value === old)) $('#xr').value = old;
+  $('#xg').innerHTML = '<option value="">Alle Gruppen</option>' + FB.GROUPS.map(g => '<option>' + esc(g) + '</option>').join('');
+  $('#xg').value = oldg;
+  $('#expstat').innerHTML = '<strong>' + nNew + '</strong>' + (nNew === 1 ? 'Beobachtung' : 'Beobachtungen') + ' seit dem letzten Export' +
+    (S.lastExport ? ' (' + esc(new Date(S.lastExport).toLocaleString('de-DE')) + ')' : '') + '. Routenpunkte: ' + track.length + '.';
+}
+function csv() {
+  const q = v => { v = v ?? ''; if (typeof v === 'number' && S.dec === ',') v = String(v).replace('.', ','); v = String(v); return /[;"\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  return '﻿' + [COLS.map(c => c[0]).join(';'), ...sel().map(o => COLS.map(c => q(o[c[1]])).join(';'))].join('\r\n');
+}
+function geojson() {
+  return JSON.stringify({ type: 'FeatureCollection', features: sel().filter(o => o.lat !== '').map(o => {
+    const p = {}; COLS.forEach(c => { if (!['lat', 'lon'].includes(c[1])) p[c[0]] = o[c[1]] ?? ''; });
+    return { type: 'Feature', geometry: { type: 'Point', coordinates: [o.lon, o.lat] }, properties: p };
+  }) }, null, 1);
+}
+function gpx() {
+  const x = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const v = $('#xr').value;
+  const tp = track.filter(p => v === 'all' || (v === 'new' ? p[2] > S.lastExport : dstr(new Date(p[2])) === v));
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Feldbuch" xmlns="http://www.topografix.com/GPX/1/1">\n' +
+    sel().filter(o => o.lat !== '').map(o => '<wpt lat="' + o.lat + '" lon="' + o.lon + '"><time>' + new Date(o.ts).toISOString() + '</time><name>' + x(o.nr + ' ' + artName(o)) +
+      '</name><desc>' + x([o.wiss, o.klasse || o.anzahl, o.geschlecht, o.alter, o.verhalten, o.bzc, o.pflanze, o.bemerkung].filter(Boolean).join(', ')) + '</desc></wpt>').join('\n') +
+    (tp.length ? '\n<trk><name>Route</name><trkseg>' + tp.map(p => '<trkpt lat="' + p[0] + '" lon="' + p[1] + '"><time>' + new Date(p[2]).toISOString() + '</time></trkpt>').join('') + '</trkseg></trk>' : '') + '\n</gpx>\n';
+}
+function fname(ext) {
+  const v = $('#xr').value, g = $('#xg').value;
+  return 'Feldbuch_' + (S.project ? S.project.replace(/[^\wäöüÄÖÜß-]+/g, '_') + '_' : '') + (g ? g + '_' : '') + (v === 'all' ? 'alle' : v === 'new' ? 'neu_' + today() : v) + '.' + ext;
+}
+function mark() { S.lastExport = Date.now(); saveSet(); renderExp(); }
+async function out(text, ext, types) {
+  if (!sel().length) { toast('Keine Beobachtungen in dieser Auswahl'); return; }
+  const touch = matchMedia('(pointer:coarse)').matches;
+  if (touch && navigator.canShare) {
+    for (const ty of types) {
+      const file = new File([text], fname(ext), { type: ty });
+      let ok = false; try { ok = navigator.canShare({ files: [file] }); } catch (e) {}
+      if (ok) {
+        try { await navigator.share({ files: [file] }); mark(); toast('Exportiert'); }
+        catch (e) { if (e.name !== 'AbortError') toast('Teilen fehlgeschlagen'); }
+        return;
+      }
+    }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: types[0] })); a.download = fname(ext);
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000); mark();
+}
+$('#xcsv').onclick = () => out(csv(), 'csv', ['text/csv', 'text/plain']);
+$('#xgeo').onclick = () => out(geojson(), 'geojson', ['application/geo+json', 'application/json', 'text/plain']);
+$('#xgpx').onclick = () => out(gpx(), 'gpx', ['application/gpx+xml', 'text/xml', 'text/plain']);
+
+/* ---------- Optionen ---------- */
+function fillSet() {
+  $('#s-obs').value = S.observer; $('#s-prj').value = S.project; $('#s-dec').value = S.dec; $('#s-sp').value = S.species;
+  const names = new Set();
+  S.species.split('\n').forEach(l => { if (l.trim()[0] === '#') return; l.split('=')[0].split('|').slice(0, 2).forEach(n => { n = n.trim(); if (n) names.add(n); }); });
+  $('#splist').innerHTML = [...names].map(n => '<option value="' + esc(n) + '">').join('');
+}
+$('#s-obs').onchange = e => { S.observer = e.target.value.trim(); saveSet(); };
+$('#s-prj').onchange = e => { S.project = e.target.value.trim(); saveSet(); };
+$('#s-dec').onchange = e => { S.dec = e.target.value; saveSet(); };
+$('#s-spsave').onclick = () => {
+  S.species = $('#s-sp').value; idx = FB.buildSpecies(S.species); saveSet(); fillSet(); preview();
+  toast('Artenliste übernommen (' + S.species.split('\n').filter(l => l.trim() && l.trim()[0] !== '#').length + ' Arten)');
+};
+$('#s-spdef').onclick = () => { $('#s-sp').value = FB.DEFAULT_SPECIES; toast('Zum Übernehmen „Artenliste übernehmen“ tippen'); };
+$('#s-spimp').onclick = () => $('#s-file').click();
+$('#s-file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  let txt = await f.text();
+  // CSV mit Semikolon/Tab: Spalte 1 = deutsch, Spalte 2 = wissenschaftlich
+  txt = txt.split(/\r?\n/).map(l => /[;\t]/.test(l) && !l.includes('|') ? l.split(/[;\t]/).slice(0, 2).map(x => x.replace(/^"|"$/g, '').trim()).join(' | ') : l).join('\n');
+  $('#s-sp').value = $('#s-sp').value.trimEnd() + '\n\n' + txt.trim() + '\n';
+  e.target.value = '';
+  toast('Angehängt. Gruppe mit „# Name“ darüber setzen, dann übernehmen.');
+};
+$('#s-delbtn').onclick = () => {
+  if ($('#s-del').value.trim().toUpperCase() !== 'LÖSCHEN') { toast('Bitte erst „LÖSCHEN“ eintippen'); return; }
+  obs = []; track = []; saveObs(); LS.set('fb_track', track); $('#s-del').value = ''; render(); toast('Alles gelöscht');
+};
+if (navigator.storage && navigator.storage.persisted) navigator.storage.persisted().then(p => {
+  $('#s-store').textContent = p ? 'Speicher ist als dauerhaft markiert.' : 'Die Daten liegen im Speicher dieser App auf dem Gerät. Regelmäßig exportieren.';
+}).catch(() => {});
+
+/* ---------- Route & Bildschirm ---------- */
+const trk = $('#trk');
+const setTrk = () => { trk.setAttribute('aria-pressed', S.trackOn); trk.textContent = S.trackOn ? 'Route läuft (' + track.length + ')' : 'Route aufzeichnen'; };
+trk.onclick = () => { S.trackOn = !S.trackOn; saveSet(); addTrack(); setTrk(); };
+setInterval(() => { if (S.trackOn) setTrk(); }, 5000);
+let lock = null; const wb = $('#wake');
+async function wakeOn() { try { lock = await navigator.wakeLock.request('screen'); wb.setAttribute('aria-pressed', 'true'); } catch (e) { toast('Nicht unterstützt'); } }
+wb.onclick = () => { if (wb.getAttribute('aria-pressed') === 'true') { lock && lock.release(); lock = null; wb.setAttribute('aria-pressed', 'false'); } else wakeOn(); };
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && wb.getAttribute('aria-pressed') === 'true') wakeOn(); });
+if (!('wakeLock' in navigator)) wb.hidden = true;
+
+/* ---------- Navigation ---------- */
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.setAttribute('aria-current', x === b));
+  document.querySelectorAll('main section').forEach(s => s.hidden = s.id !== 'v-' + b.dataset.v);
+  window.scrollTo(0, 0);
+});
+
+renderModes(); fillSet(); setTrk(); render();
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+</script>
+</body>
+</html>
